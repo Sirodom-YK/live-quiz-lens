@@ -247,8 +247,8 @@
           <div>
             <label for="modelSelect" class="block text-xs font-medium text-zinc-300 mb-1.5">โมเดล</label>
             <select id="modelSelect" class="w-full bg-zinc-950 border border-zinc-700 focus:border-emerald-500 focus:outline-none rounded-xl px-3 py-2.5 text-xs text-white">
-              <option value="gemini-2.5-flash">gemini-2.5-flash (เร็ว)</option>
-              <option value="gemini-2.5-pro">gemini-2.5-pro (แม่นยำ)</option>
+              <option value="gemini-3.8-flash">gemini-3.8-flash (เร็ว)</option>
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (แม่นยำ)</option>
             </select>
           </div>
           <div>
@@ -355,7 +355,7 @@
       facingMode: 'environment',
       stream: null,
       apiKey: storage.get('lql_api_key', ''),
-      model: storage.get('lql_model', 'gemini-2.5-flash'),
+      model: storage.get('lql_model', 'gemini-3.8-flash'),
       intervalMs: Number(storage.get('lql_interval', '3000')),
       smartStability: storage.get('lql_smart', '1') !== '0',
       lastFrameSignature: null,
