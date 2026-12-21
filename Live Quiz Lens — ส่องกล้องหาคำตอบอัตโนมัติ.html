@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Live Quiz Lens — ส่องกล้องหาคำตอบอัตโนมัติ</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: dark;
+    }
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      background: #09090b;
+      color: #f4f4f5;
+      font-family: 'Noto Sans Thai', 'Inter', system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .glass {
+      background: rgba(24, 24, 27, 0.72);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .glass-light {
+      background: rgba(255, 255, 255, 0.1);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    @keyframes scanLine {
+      0% { transform: translateY(0%); opacity: 0; }
+      15% { opacity: 0.95; }
+      85% { opacity: 0.95; }
+      100% { transform: translateY(100%); opacity: 0; }
+    }
+    .scan-line {
+      animation: scanLine 2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    @keyframes pulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
+      70% { box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+    }
+    .pulse-ring {
+      animation: pulseRing 1.8s infinite;
+    }
+    .highlight-box {
+      position: absolute;
+      border: 2.5px solid #10b981;
+      background: rgba(16, 185, 129, 0.18);
+      border-radius: 12px;
+      box-shadow: 0 0 24px rgba(16, 185, 129, 0.45), inset 0 0 12px rgba(16, 185, 129, 0.18);
+      transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: none;
+    }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="relative w-full h-full select-none">
+
+  <!-- Main Viewport Area -->
+  <div id="viewport" class="relative w-full h-full bg-zinc-950 overflow-hidden flex items-center justify-center">
+    <!-- Live Camera Video -->
+    <video id="cameraVideo" class="w-full h-full object-cover hidden" autoplay playsinline muted></video>
+
+    <!-- Uploaded Image Preview -->
+    <img id="uploadedImg" class="max-w-full max-h-full object-contain hidden" alt="รูปโจทย์ที่อัปโหลด" />
+
+    <!-- Demo Quiz Sheet (rendered to look like paper under camera) -->
+    <div id="demoStage" class="w-full h-full flex items-center justify-center px-4 pt-28 pb-60 sm:px-8 sm:pt-28 sm:pb-64 bg-gradient-to-br from-zinc-900 via-zinc-950 to-slate-900">
+      <div id="demoPaper" class="relative w-full max-w-md bg-white text-zinc-900 rounded-2xl shadow-2xl p-5 sm:p-6 border border-zinc-200 transition-all duration-300">
+        <!-- Sample content rendered by JS -->
+      </div>
+    </div>
+
+    <!-- Overlay Layer for Bounding Box (Live Translate style) -->
+    <div id="overlayLayer" class="absolute inset-0 pointer-events-none z-10">
+      <div id="answerBox" class="highlight-box hidden">
+        <div class="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1 bg-emerald-500 text-zinc-950 text-xs font-bold px-2.5 py-1 rounded-full shadow-lg whitespace-nowrap">
+          <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+          <span id="answerBoxLabel">ตอบข้อ ค.</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Subtle Viewfinder Corners -->
+    <div id="viewfinder" class="pointer-events-none absolute inset-x-6 top-20 bottom-44 sm:inset-x-14 sm:top-24 sm:bottom-48 max-w-xl mx-auto z-10 transition-opacity duration-300">
+      <div class="absolute top-0 left-0 w-7 h-7 border-t-[3px] border-l-[3px] border-white/60 rounded-tl-xl"></div>
+      <div class="absolute top-0 right-0 w-7 h-7 border-t-[3px] border-r-[3px] border-white/60 rounded-tr-xl"></div>
+      <div class="absolute bottom-0 left-0 w-7 h-7 border-b-[3px] border-l-[3px] border-white/60 rounded-bl-xl"></div>
+      <div class="absolute bottom-0 right-0 w-7 h-7 border-b-[3px] border-r-[3px] border-white/60 rounded-br-xl"></div>
+      <!-- Animated Scan Line -->
+      <div id="scanLineWrapper" class="absolute inset-0 overflow-hidden rounded-xl hidden">
+        <div class="scan-line w-full h-1 bg-gradient-to-r from-transparent via-emerald-400 to-transparent shadow-[0_0_16px_rgba(52,211,153,0.9)]"></div>
+      </div>
+    </div>
+
+    <!-- Hidden Canvases for Frame Capture & Motion Detection -->
+    <canvas id="captureCanvas" class="hidden"></canvas>
+    <canvas id="motionCanvas" class="hidden" width="32" height="18"></canvas>
+    <input id="fileInput" type="file" accept="image/*" class="hidden" />
+  </div>
+
+  <!-- Top Bar -->
+  <header class="fixed top-0 inset-x-0 z-30 p-3 sm:p-4 flex items-center justify-between gap-2 pointer-events-none">
+    <div class="glass rounded-full px-3.5 py-2 flex items-center gap-2.5 pointer-events-auto shadow-lg">
+      <div id="statusDot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 pulse-ring shrink-0"></div>
+      <div class="leading-tight">
+        <div class="text-xs sm:text-sm font-semibold tracking-tight text-white flex items-center gap-1.5">
+          <span>Live Quiz Lens</span>
+        </div>
+        <div id="statusText" class="text-[10px] sm:text-[11px] text-zinc-300 whitespace-nowrap">โหมดทดลอง • พร้อมสแกน</div>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 pointer-events-auto">
+      <button id="modeBadgeBtn" type="button" class="glass rounded-full px-3 py-2 text-[11px] sm:text-xs font-medium text-zinc-100 hover:bg-white/15 transition flex items-center gap-1.5 shadow-lg whitespace-nowrap">
+        <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-300"></i>
+        <span id="modeBadgeText">โหมดทดลอง</span>
+      </button>
+      <button id="settingsBtn" type="button" aria-label="ตั้งค่า" class="glass rounded-full w-9 h-9 flex items-center justify-center text-zinc-100 hover:bg-white/15 transition shadow-lg shrink-0">
+        <i data-lucide="settings" class="w-4 h-4"></i>
+      </button>
+    </div>
+  </header>
+
+  <!-- Source Switcher Pills (Top-Sub) -->
+  <div id="sourcePills" class="fixed top-16 sm:top-[4.5rem] inset-x-0 z-20 flex items-center justify-center gap-1.5 px-3 pointer-events-none">
+    <div class="glass rounded-full p-1 flex items-center gap-1 pointer-events-auto shadow-lg">
+      <button data-source="demo" type="button" class="src-btn px-3 py-1 rounded-full text-xs font-medium transition flex items-center gap-1 bg-white text-zinc-950">
+        <i data-lucide="layers" class="w-3.5 h-3.5"></i><span>ตัวอย่าง</span>
+      </button>
+      <button data-source="camera" type="button" class="src-btn px-3 py-1 rounded-full text-xs font-medium transition flex items-center gap-1 text-zinc-300 hover:text-white">
+        <i data-lucide="camera" class="w-3.5 h-3.5"></i><span>กล้องสด</span>
+      </button>
+      <button data-source="upload" type="button" class="src-btn px-3 py-1 rounded-full text-xs font-medium transition flex items-center gap-1 text-zinc-300 hover:text-white">
+        <i data-lucide="image-up" class="w-3.5 h-3.5"></i><span>อัปโหลด</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Demo Question Selector (only shown in Demo mode) -->
+  <div id="demoControls" class="fixed bottom-[12.5rem] sm:bottom-[13rem] inset-x-0 z-20 flex items-center justify-center px-3 pointer-events-none">
+    <div class="glass rounded-full px-1.5 py-1 flex items-center gap-1 pointer-events-auto shadow-lg overflow-x-auto no-scrollbar max-w-full">
+      <button data-demo-idx="0" type="button" class="demo-chip px-3 py-1 rounded-full text-[11px] font-medium transition bg-emerald-500 text-zinc-950 whitespace-nowrap">ข้อ 1: คณิต</button>
+      <button data-demo-idx="1" type="button" class="demo-chip px-3 py-1 rounded-full text-[11px] font-medium transition text-zinc-300 hover:text-white whitespace-nowrap">ข้อ 2: วิทย์</button>
+      <button data-demo-idx="2" type="button" class="demo-chip px-3 py-1 rounded-full text-[11px] font-medium transition text-zinc-300 hover:text-white whitespace-nowrap">ข้อ 3: อังกฤษ</button>
+    </div>
+  </div>
+
+  <!-- Bottom Floating Answer Card + Control Dock -->
+  <div class="fixed bottom-0 inset-x-0 z-30 p-3 sm:p-4 pointer-events-none">
+    <div class="max-w-lg mx-auto space-y-2.5 pointer-events-auto">
+      <!-- Live Answer Card -->
+      <div id="answerCard" class="glass rounded-2xl p-3.5 sm:p-4 shadow-2xl border border-white/15 transition-all duration-300">
+        <div id="answerEmpty" class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-xl bg-zinc-800/90 border border-white/10 flex items-center justify-center shrink-0">
+              <i id="idleIcon" data-lucide="scan-text" class="w-5 h-5 text-emerald-400"></i>
+            </div>
+            <div class="min-w-0">
+              <div id="idleTitle" class="text-sm font-semibold text-white truncate">เล็งกล้องไปที่โจทย์และตัวเลือก</div>
+              <div id="idleDesc" class="text-xs text-zinc-400 truncate">ระบบจะตรวจจับและไฮไลต์คำตอบให้อัตโนมัติ</div>
+            </div>
+          </div>
+        </div>
+
+        <div id="answerResult" class="hidden space-y-2.5">
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div id="ansBadge" class="w-11 h-11 rounded-xl bg-emerald-500 text-zinc-950 font-bold text-lg flex items-center justify-center shrink-0 shadow-lg shadow-emerald-500/25">ค.</div>
+              <div class="min-w-0">
+                <div class="text-[11px] font-medium text-emerald-300 uppercase tracking-wider flex items-center gap-1.5">
+                  <span>คำตอบที่แนะนำ</span>
+                  <span id="ansConfText" class="text-zinc-300 font-normal">• มั่นใจ 98%</span>
+                </div>
+                <div id="ansText" class="text-sm sm:text-base font-semibold text-white leading-snug line-clamp-2">42</div>
+              </div>
+            </div>
+            <button id="clearAnsBtn" type="button" aria-label="ล้างผลลัพธ์" class="w-7 h-7 rounded-full glass-light flex items-center justify-center text-zinc-300 hover:text-white shrink-0">
+              <i data-lucide="x" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+          <p id="ansReason" class="text-xs text-zinc-300 leading-relaxed bg-zinc-900/60 border border-white/10 rounded-xl px-3 py-2">
+            คำนวณจาก 6 × 7 = 42
+          </p>
+        </div>
+      </div>
+
+      <!-- Action Dock -->
+      <div class="flex items-center justify-between gap-2 px-1">
+        <button id="toggleAutoBtn" type="button" class="flex-1 glass rounded-full py-2.5 px-4 text-xs sm:text-sm font-medium text-white hover:bg-white/15 transition flex items-center justify-center gap-2 shadow-lg">
+          <i id="toggleAutoIcon" data-lucide="pause" class="w-4 h-4 text-emerald-400"></i>
+          <span id="toggleAutoText">หยุดสแกนอัตโนมัติ</span>
+        </button>
+
+        <button id="manualScanBtn" type="button" class="bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-zinc-950 rounded-full py-2.5 px-5 text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-500/25 shrink-0">
+          <i data-lucide="zap" class="w-4 h-4"></i>
+          <span>สแกนทันที</span>
+        </button>
+
+        <button id="flipCamBtn" type="button" aria-label="สลับกล้อง" class="glass rounded-full w-10 h-10 flex items-center justify-center text-zinc-200 hover:bg-white/15 transition shadow-lg shrink-0 hidden">
+          <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="fixed inset-0 z-50 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+    <div id="settingsBackdrop" class="absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
+    <div class="relative w-full max-w-md bg-zinc-900 border border-white/15 rounded-t-3xl sm:rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between">
+        <div>
+          <h2 class="text-base font-bold text-white">ตั้งค่าการสแกน &amp; Gemini API</h2>
+          <p class="text-xs text-zinc-400 mt-0.5">ใส่ API Key เพื่อใช้กับกล้องสดจริง หรือเว้นว่างเพื่อใช้โหมดทดลอง</p>
+        </div>
+        <button id="closeSettingsBtn" type="button" class="w-8 h-8 rounded-full bg-zinc-800 hover:bg-zinc-700 flex items-center justify-center text-zinc-300">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="space-y-4">
+        <div>
+          <label for="apiKeyInput" class="block text-xs font-medium text-zinc-300 mb-1.5">Gemini API Key (เก็บเฉพาะในเบราว์เซอร์เครื่องนี้)</label>
+          <div class="relative">
+            <input id="apiKeyInput" type="password" placeholder="AIzaSy..." class="w-full bg-zinc-950 border border-zinc-700 focus:border-emerald-500 focus:outline-none rounded-xl px-3.5 py-2.5 text-sm text-white pr-10 font-mono" />
+            <button id="toggleKeyVisBtn" type="button" aria-label="แสดงหรือซ่อนคีย์" class="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white">
+              <i data-lucide="eye" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <p class="text-[11px] text-zinc-400 mt-1.5">
+            ถ้าไม่ใส่คีย์ ระบบจะทำงานในโหมดทดลองกับโจทย์ตัวอย่างเท่านั้น (เรียก API จริงต้องใช้คีย์จาก Google AI Studio)
+          </p>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label for="modelSelect" class="block text-xs font-medium text-zinc-300 mb-1.5">โมเดล</label>
+            <select id="modelSelect" class="w-full bg-zinc-950 border border-zinc-700 focus:border-emerald-500 focus:outline-none rounded-xl px-3 py-2.5 text-xs text-white">
+              <option value="gemini-2.5-flash">gemini-2.5-flash (เร็ว)</option>
+              <option value="gemini-2.5-pro">gemini-2.5-pro (แม่นยำ)</option>
+            </select>
+          </div>
+          <div>
+            <label for="intervalSelect" class="block text-xs font-medium text-zinc-300 mb-1.5">รอบสแกนอัตโนมัติ</label>
+            <select id="intervalSelect" class="w-full bg-zinc-950 border border-zinc-700 focus:border-emerald-500 focus:outline-none rounded-xl px-3 py-2.5 text-xs text-white">
+              <option value="1800">ทุก 1.8 วินาที</option>
+              <option value="3000" selected>ทุก 3 วินาที</option>
+              <option value="5000">ทุก 5 วินาที</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="flex items-center justify-between gap-3 bg-zinc-950/70 border border-zinc-800 rounded-xl p-3 cursor-pointer">
+          <div>
+            <div class="text-xs font-medium text-white">ประหยัด API (Smart Stability)</div>
+            <div class="text-[11px] text-zinc-400">ไม่ส่งภาพซ้ำเมื่อหน้ากล้องยังเป็นโจทย์เดิม</div>
+          </div>
+          <input id="smartToggle" type="checkbox" checked class="w-4 h-4 accent-emerald-500 rounded" />
+        </label>
+      </div>
+
+      <div class="flex items-center gap-2 pt-1">
+        <button id="clearKeyBtn" type="button" class="px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-xs font-medium text-zinc-200 transition">ล้างคีย์</button>
+        <button id="saveSettingsBtn" type="button" class="flex-1 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-xs font-bold text-zinc-950 transition">บันทึกการตั้งค่า</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed top-28 left-1/2 -translate-x-1/2 z-50 hidden px-4 py-2 rounded-full bg-zinc-900/95 border border-white/15 text-xs text-white shadow-xl whitespace-nowrap"></div>
+
+  <script>
+    // Sample quiz data for Demo Mode (no API key required)
+    const DEMO_QUIZZES = [
+      {
+        subject: 'คณิตศาสตร์',
+        number: 'ข้อที่ 1',
+        question: 'ถ้า 3x + 5 = 20 แล้วค่าของ x² มีค่าเท่ากับข้อใด?',
+        choices: [
+          { label: 'ก.', text: '5' },
+          { label: 'ข.', text: '15' },
+          { label: 'ค.', text: '25' },
+          { label: 'ง.', text: '30' }
+        ],
+        correctIndex: 2,
+        answerChoice: 'ค.',
+        answerText: '25',
+        confidence: 99,
+        reason: 'แก้สมการ 3x = 20 − 5 = 15 จะได้ x = 5 ดังนั้น x² = 5² = 25'
+      },
+      {
+        subject: 'วิทยาศาสตร์',
+        number: 'ข้อที่ 2',
+        question: 'แก๊สชนิดใดที่พืชใช้เป็นวัตถุดิบหลักในกระบวนการสังเคราะห์ด้วยแสง?',
+        choices: [
+          { label: 'ก.', text: 'แก๊สออกซิเจน (O₂)' },
+          { label: 'ข.', text: 'แก๊สคาร์บอนไดออกไซด์ (CO₂)' },
+          { label: 'ค.', text: 'แก๊สไนโตรเจน (N₂)' },
+          { label: 'ง.', text: 'แก๊สไฮโดรเจน (H₂)' }
+        ],
+        correctIndex: 1,
+        answerChoice: 'ข.',
+        answerText: 'แก๊สคาร์บอนไดออกไซด์ (CO₂)',
+        confidence: 98,
+        reason: 'พืชใช้ CO₂ น้ำ และแสงอาทิตย์ สร้างกลูโคสแล้วคายแก๊สออกซิเจนออกมา'
+      },
+      {
+        subject: 'ภาษาอังกฤษ',
+        number: 'ข้อที่ 3',
+        question: 'She _____ to the library every Saturday morning.',
+        choices: [
+          { label: 'A.', text: 'go' },
+          { label: 'B.', text: 'going' },
+          { label: 'C.', text: 'gone' },
+          { label: 'D.', text: 'goes' }
+        ],
+        correctIndex: 3,
+        answerChoice: 'D.',
+        answerText: 'goes',
+        confidence: 99,
+        reason: 'ประธานเป็นเอกพจน์บุรุษที่ 3 (She) และเป็นกิจวัตร (every Saturday) กริยาต้องเติม -es'
+      }
+    ];
+
+    // Safe localStorage wrapper
+    const storage = {
+      get(key, fallback = '') {
+        try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
+      },
+      set(key, val) {
+        try { localStorage.setItem(key, val); } catch {}
+      },
+      remove(key) {
+        try { localStorage.removeItem(key); } catch {}
+      }
+    };
+
+    // App State
+    const state = {
+      source: 'demo', // 'demo' | 'camera' | 'upload'
+      demoIndex: 0,
+      autoScan: true,
+      isScanning: false,
+      facingMode: 'environment',
+      stream: null,
+      apiKey: storage.get('lql_api_key', ''),
+      model: storage.get('lql_model', 'gemini-2.5-flash'),
+      intervalMs: Number(storage.get('lql_interval', '3000')),
+      smartStability: storage.get('lql_smart', '1') !== '0',
+      lastFrameSignature: null,
+      lastDemoScanned: -1,
+      hasUploadedImage: false,
+      lastUploadScanned: false,
+      timerId: null
+    };
+
+    // DOM refs
+    const els = {
+      cameraVideo: document.getElementById('cameraVideo'),
+      uploadedImg: document.getElementById('uploadedImg'),
+      demoStage: document.getElementById('demoStage'),
+      demoPaper: document.getElementById('demoPaper'),
+      demoControls: document.getElementById('demoControls'),
+      overlayLayer: document.getElementById('overlayLayer'),
+      answerBox: document.getElementById('answerBox'),
+      answerBoxLabel: document.getElementById('answerBoxLabel'),
+      scanLineWrapper: document.getElementById('scanLineWrapper'),
+      captureCanvas: document.getElementById('captureCanvas'),
+      motionCanvas: document.getElementById('motionCanvas'),
+      fileInput: document.getElementById('fileInput'),
+      statusDot: document.getElementById('statusDot'),
+      statusText: document.getElementById('statusText'),
+      modeBadgeBtn: document.getElementById('modeBadgeBtn'),
+      modeBadgeText: document.getElementById('modeBadgeText'),
+      answerEmpty: document.getElementById('answerEmpty'),
+      answerResult: document.getElementById('answerResult'),
+      idleIcon: document.getElementById('idleIcon'),
+      idleTitle: document.getElementById('idleTitle'),
+      idleDesc: document.getElementById('idleDesc'),
+      ansBadge: document.getElementById('ansBadge'),
+      ansConfText: document.getElementById('ansConfText'),
+      ansText: document.getElementById('ansText'),
+      ansReason: document.getElementById('ansReason'),
+      toggleAutoBtn: document.getElementById('toggleAutoBtn'),
+      toggleAutoIcon: document.getElementById('toggleAutoIcon'),
+      toggleAutoText: document.getElementById('toggleAutoText'),
+      manualScanBtn: document.getElementById('manualScanBtn'),
+      flipCamBtn: document.getElementById('flipCamBtn'),
+      clearAnsBtn: document.getElementById('clearAnsBtn'),
+      settingsBtn: document.getElementById('settingsBtn'),
+      settingsModal: document.getElementById('settingsModal'),
+      settingsBackdrop: document.getElementById('settingsBackdrop'),
+      closeSettingsBtn: document.getElementById('closeSettingsBtn'),
+      saveSettingsBtn: document.getElementById('saveSettingsBtn'),
+      clearKeyBtn: document.getElementById('clearKeyBtn'),
+      apiKeyInput: document.getElementById('apiKeyInput'),
+      toggleKeyVisBtn: document.getElementById('toggleKeyVisBtn'),
+      modelSelect: document.getElementById('modelSelect'),
+      intervalSelect: document.getElementById('intervalSelect'),
+      smartToggle: document.getElementById('smartToggle'),
+      toast: document.getElementById('toast')
+    };
+
+    let toastTimer = null;
+    function showToast(msg) {
+      els.toast.textContent = msg;
+      els.toast.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2600);
+    }
+
+    function updateStatus(text, color = 'emerald') {
+      els.statusText.textContent = text;
+      const colorMap = {
+        emerald: 'bg-emerald-400 pulse-ring',
+        amber: 'bg-amber-400',
+        zinc: 'bg-zinc-400',
+        rose: 'bg-rose-400'
+      };
+      els.statusDot.className = `w-2.5 h-2.5 rounded-full shrink-0 ${colorMap[color] || colorMap.zinc}`;
+    }
+
+    function updateModeBadge() {
+      const liveReady = Boolean(state.apiKey.trim());
+      if (state.source === 'demo') {
+        els.modeBadgeText.textContent = liveReady ? 'ตัวอย่าง (API พร้อม)' : 'โหมดทดลอง';
+      } else {
+        els.modeBadgeText.textContent = liveReady ? 'Gemini Live' : 'ยังไม่ได้ใส่คีย์';
+      }
+    }
+
+    function renderDemoPaper() {
+      const q = DEMO_QUIZZES[state.demoIndex];
+      els.demoPaper.innerHTML = `
+        <div class="flex items-center justify-between text-xs font-medium text-zinc-500 mb-3 pb-2 border-b border-zinc-200">
+          <span>${q.subject}</span>
+          <span>${q.number}</span>
+        </div>
+        <div class="text-base sm:text-lg font-semibold text-zinc-900 leading-relaxed mb-5">${q.question}</div>
+        <div class="space-y-2.5">
+          ${q.choices.map((c, idx) => `
+            <div data-choice-idx="${idx}" class="demo-choice-row flex items-center gap-3 px-3.5 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 text-sm sm:text-base text-zinc-800">
+              <span class="font-bold text-zinc-900 w-6 shrink-0">${c.label}</span>
+              <span>${c.text}</span>
+            </div>
+          `).join('')}
+        </div>
+      `;
+
+      document.querySelectorAll('.demo-chip').forEach((btn, idx) => {
+        if (idx === state.demoIndex) {
+          btn.className = 'demo-chip px-3 py-1 rounded-full text-[11px] font-medium transition bg-emerald-500 text-zinc-950 whitespace-nowrap';
+        } else {
+          btn.className = 'demo-chip px-3 py-1 rounded-full text-[11px] font-medium transition text-zinc-300 hover:text-white whitespace-nowrap';
+        }
+      });
+    }
+
+    function hideAnswer() {
+      els.answerBox.classList.add('hidden');
+      els.answerResult.classList.add('hidden');
+      els.answerEmpty.classList.remove('hidden');
+    }
+
+    function showAnswerCard({ choice, text, reason, confidence, boxRect }) {
+      els.ansBadge.textContent = choice || '?';
+      els.ansText.textContent = text || '—';
+      els.ansReason.textContent = reason || '';
+      els.ansConfText.textContent = confidence ? `• มั่นใจ ${Math.round(confidence)}%` : '';
+      els.answerEmpty.classList.add('hidden');
+      els.answerResult.classList.remove('hidden');
+
+      if (boxRect && boxRect.width > 0 && boxRect.height > 0) {
+        els.answerBox.style.left = `${boxRect.left}px`;
+        els.answerBox.style.top = `${boxRect.top}px`;
+        els.answerBox.style.width = `${boxRect.width}px`;
+        els.answerBox.style.height = `${boxRect.height}px`;
+        els.answerBoxLabel.textContent = `ตอบข้อ ${choice}`;
+        els.answerBox.classList.remove('hidden');
+      } else {
+        els.answerBox.classList.add('hidden');
+      }
+    }
+
+    function positionDemoHighlight(correctIndex) {
+      const target = els.demoPaper.querySelector(`[data-choice-idx="${correctIndex}"]`);
+      if (!target) return null;
+      const layerRect = els.overlayLayer.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      return {
+        left: targetRect.left - layerRect.left - 3,
+        top: targetRect.top - layerRect.top - 3,
+        width: targetRect.width + 6,
+        height: targetRect.height + 6
+      };
+    }
+
+    // Map normalized [ymin, xmin, ymax, xmax] (0..1000) to displayed media rect
+    function mapBox2dToOverlay(box2d, mediaEl) {
+      if (!Array.isArray(box2d) || box2d.length !== 4) return null;
+      const [ymin, xmin, ymax, xmax] = box2d.map(Number);
+      if ([ymin, xmin, ymax, xmax].some((n) => Number.isNaN(n))) return null;
+      const layerRect = els.overlayLayer.getBoundingClientRect();
+      const mRect = mediaEl.getBoundingClientRect();
+      if (mRect.width === 0 || mRect.height === 0) return null;
+
+      let renderW = mRect.width;
+      let renderH = mRect.height;
+      let offsetX = mRect.left - layerRect.left;
+      let offsetY = mRect.top - layerRect.top;
+
+      // Account for object-cover on video / object-contain on img
+      const natW = mediaEl.videoWidth || mediaEl.naturalWidth || renderW;
+      const natH = mediaEl.videoHeight || mediaEl.naturalHeight || renderH;
+      const natRatio = natW / natH;
+      const elRatio = renderW / renderH;
+
+      if (mediaEl.tagName === 'VIDEO') {
+        if (natRatio > elRatio) {
+          const scaledW = renderH * natRatio;
+          offsetX -= (scaledW - renderW) / 2;
+          renderW = scaledW;
+        } else {
+          const scaledH = renderW / natRatio;
+          offsetY -= (scaledH - renderH) / 2;
+          renderH = scaledH;
+        }
+      } else if (mediaEl.tagName === 'IMG') {
+        if (natRatio > elRatio) {
+          const fittedH = renderW / natRatio;
+          offsetY += (renderH - fittedH) / 2;
+          renderH = fittedH;
+        } else {
+          const fittedW = renderH * natRatio;
+          offsetX += (renderW - fittedW) / 2;
+          renderW = fittedW;
+        }
+      }
+
+      return {
+        left: offsetX + (xmin / 1000) * renderW,
+        top: offsetY + (ymin / 1000) * renderH,
+        width: ((xmax - xmin) / 1000) * renderW,
+        height: ((ymax - ymin) / 1000) * renderH
+      };
+    }
+
+    // Simple frame-difference check to save API calls when camera holds steady on the same question
+    function getFrameSignature(mediaEl) {
+      const ctx = els.motionCanvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(mediaEl, 0, 0, 32, 18);
+      const data = ctx.getImageData(0, 0, 32, 18).data;
+      const sig = new Uint8Array(32 * 18);
+      for (let i = 0, j = 0; i < data.length; i += 4, j++) {
+        sig[j] = (data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114) | 0;
+      }
+      return sig;
+    }
+
+    function frameChanged(sigA, sigB, threshold = 8) {
+      if (!sigA || !sigB || sigA.length !== sigB.length) return true;
+      let diff = 0;
+      for (let i = 0; i < sigA.length; i++) {
+        diff += Math.abs(sigA[i] - sigB[i]);
+      }
+      return (diff / sigA.length) > threshold;
+    }
+
+    function captureBase64Jpeg(mediaEl, maxWidth = 840) {
+      const natW = mediaEl.videoWidth || mediaEl.naturalWidth || 640;
+      const natH = mediaEl.videoHeight || mediaEl.naturalHeight || 480;
+      const scale = Math.min(1, maxWidth / natW);
+      const w = Math.max(1, Math.round(natW * scale));
+      const h = Math.max(1, Math.round(natH * scale));
+      els.captureCanvas.width = w;
+      els.captureCanvas.height = h;
+      const ctx = els.captureCanvas.getContext('2d');
+      ctx.drawImage(mediaEl, 0, 0, w, h);
+      return els.captureCanvas.toDataURL('image/jpeg', 0.72).split(',')[1];
+    }
+
+    async function callGeminiVision(base64Jpeg) {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(state.model)}:generateContent?key=${encodeURIComponent(state.apiKey.trim())}`;
+      const prompt = `คุณคือผู้ช่วยอ่านโจทย์และเฉลยแบบเรียลไทม์ ดูภาพนี้แล้วตรวจสอบว่ามีโจทย์คำถามแบบปรนัยหรือคำถามที่ชัดเจนหรือไม่
+ตอบกลับเป็น JSON เท่านั้น (ไม่ต้องมี markdown backticks) ตามโครงสร้างนี้:
+{
+  "found_question": true/false,
+  "answer_choice": "ตัวเลือกที่ถูก เช่น ก., ข., ค., ง. หรือ A, B, C, D",
+  "answer_text": "ข้อความของคำตอบที่ถูก",
+  "reason": "คำอธิบายสั้นๆ กระชับ 1 ประโยค เป็นภาษาไทย",
+  "confidence": ตัวเลข 0-100,
+  "box_2d": [ymin, xmin, ymax, xmax] // พิกัด 0-1000 ของบรรทัด/ตัวเลือกคำตอบที่ถูก ถ้าไม่แน่ใจให้ใส่ null
+}`;
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: prompt },
+              { inline_data: { mime_type: 'image/jpeg', data: base64Jpeg } }
+            ]
+          }],
+          generationConfig: {
+            temperature: 0.1,
+            responseMimeType: 'application/json'
+          }
+        })
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error?.message || `HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+      const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+      return JSON.parse(cleaned);
+    }
+
+    async function performScan(force = false) {
+      if (state.isScanning) return;
+
+      // Demo Mode simulation
+      if (state.source === 'demo') {
+        if (!force && state.smartStability && state.lastDemoScanned === state.demoIndex) {
+          return;
+        }
+        state.isScanning = true;
+        els.scanLineWrapper.classList.remove('hidden');
+        updateStatus('กำลังวิเคราะห์โจทย์ตัวอย่าง...', 'amber');
+        await new Promise((r) => setTimeout(r, 950));
+        els.scanLineWrapper.classList.add('hidden');
+        state.isScanning = false;
+
+        const q = DEMO_QUIZZES[state.demoIndex];
+        state.lastDemoScanned = state.demoIndex;
+        const rect = positionDemoHighlight(q.correctIndex);
+        showAnswerCard({
+          choice: q.answerChoice,
+          text: q.answerText,
+          reason: q.reason,
+          confidence: q.confidence,
+          boxRect: rect
+        });
+        updateStatus('เจอคำตอบแล้ว • โหมดทดลอง', 'emerald');
+        return;
+      }
+
+      // Camera or Upload mode requires API Key for real analysis
+      if (!state.apiKey.trim()) {
+        if (force) {
+          showToast('กรุณาใส่ Gemini API Key ในปุ่มตั้งค่า (⚙️)');
+          openSettings();
+        } else {
+          updateStatus('ใส่ API Key เพื่อเริ่มวิเคราะห์สด', 'amber');
+        }
+        return;
+      }
+
+      const mediaEl = state.source === 'camera' ? els.cameraVideo : els.uploadedImg;
+      if (state.source === 'camera' && (!state.stream || mediaEl.readyState < 2)) return;
+      if (state.source === 'upload' && !state.hasUploadedImage) return;
+
+      if (state.source === 'upload' && !force && state.smartStability && state.lastUploadScanned) {
+        return;
+      }
+
+      if (state.source === 'camera' && !force && state.smartStability) {
+        const sig = getFrameSignature(mediaEl);
+        if (!frameChanged(state.lastFrameSignature, sig)) {
+          return;
+        }
+        state.lastFrameSignature = sig;
+      }
+
+      state.isScanning = true;
+      els.scanLineWrapper.classList.remove('hidden');
+      updateStatus('กำลังส่งภาพให้ Gemini วิเคราะห์...', 'amber');
+
+      try {
+        const b64 = captureBase64Jpeg(mediaEl);
+        const result = await callGeminiVision(b64);
+        if (state.source === 'upload') state.lastUploadScanned = true;
+
+        if (!result.found_question) {
+          hideAnswer();
+          updateStatus('ยังไม่พบโจทย์ ลองขยับให้ชัดขึ้น', 'zinc');
+        } else {
+          const boxRect = result.box_2d ? mapBox2dToOverlay(result.box_2d, mediaEl) : null;
+          showAnswerCard({
+            choice: result.answer_choice || '?',
+            text: result.answer_text || '',
+            reason: result.reason || '',
+            confidence: result.confidence,
+            boxRect
+          });
+          updateStatus('เจอคำตอบแล้ว • Gemini Live', 'emerald');
+        }
+      } catch (err) {
+        updateStatus('เกิดข้อผิดพลาดในการเชื่อมต่อ API', 'rose');
+        showToast(`API Error: ${err.message}`);
+      } finally {
+        els.scanLineWrapper.classList.add('hidden');
+        state.isScanning = false;
+      }
+    }
+
+    function stopCamera() {
+      if (state.stream) {
+        state.stream.getTracks().forEach((t) => t.stop());
+        state.stream = null;
+      }
+      els.cameraVideo.srcObject = null;
+    }
+
+    async function startCamera() {
+      stopCamera();
+      if (!navigator.mediaDevices?.getUserMedia) {
+        showToast('เบราว์เซอร์นี้ไม่รองรับการเปิดกล้องสด');
+        updateStatus('ไม่รองรับกล้องในสภาพแวดล้อมนี้', 'rose');
+        return false;
+      }
+      try {
+        updateStatus('กำลังเปิดกล้อง...', 'amber');
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: state.facingMode },
+            width: { ideal: 1280 },
+            height: { ideal: 720 }
+          },
+          audio: false
+        });
+        state.stream = stream;
+        els.cameraVideo.srcObject = stream;
+        await els.cameraVideo.play();
+        state.lastFrameSignature = null;
+        updateStatus(state.apiKey ? 'กล้องพร้อม • สแกนอัตโนมัติ' : 'กล้องพร้อม • ใส่ API Key เพื่อเฉลย', state.apiKey ? 'emerald' : 'amber');
+        return true;
+      } catch (err) {
+        showToast('ไม่สามารถเปิดกล้องได้ (ต้องอนุญาตสิทธิ์และใช้ HTTPS)');
+        updateStatus('เปิดกล้องไม่สำเร็จ', 'rose');
+        return false;
+      }
+    }
+
+    function startAutoLoop() {
+      clearInterval(state.timerId);
+      if (!state.autoScan) return;
+      state.timerId = setInterval(() => {
+        if (state.autoScan && !document.hidden) performScan(false);
+      }, state.intervalMs);
+    }
+
+    async function setSource(newSource) {
+      state.source = newSource;
+      hideAnswer();
+
+      document.querySelectorAll('.src-btn').forEach((btn) => {
+        const active = btn.dataset.source === newSource;
+        btn.className = active
+          ? 'src-btn px-3 py-1 rounded-full text-xs font-medium transition flex items-center gap-1 bg-white text-zinc-950'
+          : 'src-btn px-3 py-1 rounded-full text-xs font-medium transition flex items-center gap-1 text-zinc-300 hover:text-white';
+      });
+
+      els.demoStage.classList.toggle('hidden', newSource !== 'demo');
+      els.demoControls.classList.toggle('hidden', newSource !== 'demo');
+      els.cameraVideo.classList.toggle('hidden', newSource !== 'camera');
+      els.uploadedImg.classList.toggle('hidden', newSource !== 'upload' || !state.hasUploadedImage);
+      els.flipCamBtn.classList.toggle('hidden', newSource !== 'camera');
+
+      updateModeBadge();
+
+      if (newSource === 'camera') {
+        await startCamera();
+      } else {
+        stopCamera();
+        if (newSource === 'demo') {
+          state.lastDemoScanned = -1;
+          renderDemoPaper();
+          updateStatus('โหมดทดลอง • กำลังสแกนตัวอย่าง', 'emerald');
+          if (state.autoScan) performScan(true);
+        } else if (newSource === 'upload') {
+          if (!state.hasUploadedImage) {
+            els.idleTitle.textContent = 'แตะเพื่อเลือกรูปโจทย์จากเครื่อง';
+            els.idleDesc.textContent = 'ระบบจะวิเคราะห์และตีกรอบคำตอบให้บนรูป';
+            els.fileInput.click();
+            updateStatus('รอเลือกรูปภาพ...', 'zinc');
+          } else {
+            state.lastUploadScanned = false;
+            if (state.autoScan) performScan(true);
+          }
+        }
+      }
+    }
+
+    function openSettings() {
+      els.apiKeyInput.value = state.apiKey;
+      els.modelSelect.value = state.model;
+      els.intervalSelect.value = String(state.intervalMs);
+      els.smartToggle.checked = state.smartStability;
+      els.settingsModal.classList.remove('hidden');
+      els.settingsModal.classList.add('flex');
+    }
+
+    function closeSettings() {
+      els.settingsModal.classList.add('hidden');
+      els.settingsModal.classList.remove('flex');
+    }
+
+    // Event bindings
+    document.querySelectorAll('.src-btn').forEach((btn) => {
+      btn.addEventListener('click', () => setSource(btn.dataset.source));
+    });
+
+    document.querySelectorAll('.demo-chip').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.demoIndex = Number(btn.dataset.demoIdx);
+        state.lastDemoScanned = -1;
+        hideAnswer();
+        renderDemoPaper();
+        performScan(true);
+      });
+    });
+
+    els.toggleAutoBtn.addEventListener('click', () => {
+      state.autoScan = !state.autoScan;
+      els.toggleAutoText.textContent = state.autoScan ? 'หยุดสแกนอัตโนมัติ' : 'เริ่มสแกนอัตโนมัติ';
+      els.toggleAutoIcon.setAttribute('data-lucide', state.autoScan ? 'pause' : 'play');
+      lucide.createIcons();
+      if (state.autoScan) {
+        updateStatus('เปิดการสแกนอัตโนมัติ', 'emerald');
+        startAutoLoop();
+        performScan(false);
+      } else {
+        clearInterval(state.timerId);
+        updateStatus('หยุดพักการสแกนชั่วคราว', 'zinc');
+      }
+    });
+
+    els.manualScanBtn.addEventListener('click', () => performScan(true));
+
+    els.flipCamBtn.addEventListener('click', async () => {
+      state.facingMode = state.facingMode === 'environment' ? 'user' : 'environment';
+      if (state.source === 'camera') await startCamera();
+    });
+
+    els.clearAnsBtn.addEventListener('click', () => hideAnswer());
+
+    els.fileInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        els.uploadedImg.src = reader.result;
+        els.uploadedImg.classList.remove('hidden');
+        state.hasUploadedImage = true;
+        state.lastUploadScanned = false;
+        hideAnswer();
+        updateStatus('โหลดรูปภาพแล้ว', 'emerald');
+        performScan(true);
+      };
+      reader.readAsDataURL(file);
+    });
+
+    els.settingsBtn.addEventListener('click', openSettings);
+    els.modeBadgeBtn.addEventListener('click', openSettings);
+    els.closeSettingsBtn.addEventListener('click', closeSettings);
+    els.settingsBackdrop.addEventListener('click', closeSettings);
+
+    els.toggleKeyVisBtn.addEventListener('click', () => {
+      const isPwd = els.apiKeyInput.type === 'password';
+      els.apiKeyInput.type = isPwd ? 'text' : 'password';
+      els.toggleKeyVisBtn.innerHTML = `<i data-lucide="${isPwd ? 'eye-off' : 'eye'}" class="w-4 h-4"></i>`;
+      lucide.createIcons();
+    });
+
+    els.clearKeyBtn.addEventListener('click', () => {
+      els.apiKeyInput.value = '';
+      state.apiKey = '';
+      storage.remove('lql_api_key');
+      updateModeBadge();
+      showToast('ล้าง API Key แล้ว');
+    });
+
+    els.saveSettingsBtn.addEventListener('click', () => {
+      state.apiKey = els.apiKeyInput.value.trim();
+      state.model = els.modelSelect.value;
+      state.intervalMs = Number(els.intervalSelect.value);
+      state.smartStability = els.smartToggle.checked;
+
+      if (state.apiKey) storage.set('lql_api_key', state.apiKey);
+      else storage.remove('lql_api_key');
+      storage.set('lql_model', state.model);
+      storage.set('lql_interval', String(state.intervalMs));
+      storage.set('lql_smart', state.smartStability ? '1' : '0');
+
+      updateModeBadge();
+      startAutoLoop();
+      closeSettings();
+      showToast('บันทึกการตั้งค่าแล้ว');
+    });
+
+    // Reposition demo highlight on resize
+    window.addEventListener('resize', () => {
+      if (state.source === 'demo' && !els.answerBox.classList.contains('hidden')) {
+        const q = DEMO_QUIZZES[state.demoIndex];
+        const rect = positionDemoHighlight(q.correctIndex);
+        if (rect) {
+          els.answerBox.style.left = `${rect.left}px`;
+          els.answerBox.style.top = `${rect.top}px`;
+          els.answerBox.style.width = `${rect.width}px`;
+          els.answerBox.style.height = `${rect.height}px`;
+        }
+      }
+    });
+
+    // Initial boot
+    lucide.createIcons();
+    updateModeBadge();
+    renderDemoPaper();
+    startAutoLoop();
+    setTimeout(() => performScan(true), 450);
+  </script>
+</body>
+</html>
